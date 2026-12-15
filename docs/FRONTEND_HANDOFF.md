@@ -5,7 +5,9 @@
 The current repository is an API only; it does not contain the learner-facing website. The following endpoints are live in this branch:
 
 - `GET /exam/catalog` — exam stages, subjects and starter flow.
-- `POST /diagnostic/submit` — validates baseline scores and returns a first roadmap.
+- `GET /diagnostic/questions?subjects=Polity&subjects=CSAT` — serves questions without exposing answer keys.
+- `POST /diagnostic/answers` — scores question IDs and selected options on the server; reveals review/explanations after submission. Convert `scores[subject].score_percent` into the `scores` map expected by `/diagnostic/submit`, and pass those subject names as `selected_subjects`.
+- `POST /diagnostic/submit` — validates subject scores and returns a first roadmap.
 - `POST /roadmap` — same contract as diagnostic submission; call with refreshed scores after a check-in to recalculate.
 - `GET /countdown?prelims=YYYY-MM-DD&mains=YYYY-MM-DD&interview=YYYY-MM-DD` — calculates target countdowns. All query parameters are optional.
 - `POST /learning/plans` — authenticated endpoint that calculates and stores an immutable roadmap snapshot.
@@ -65,7 +67,7 @@ The exact countdown number naturally depends on the current date; render the ret
 ### 2. Diagnostic-first entry
 - Start with a short, balanced diagnostic; let users select subjects they are taking and optionally include CSAT. Show question progress, save-and-resume locally, and accessible keyboard controls.
 - Avoid revealing answers until the learner submits. After submission, map correct/incorrect/skip to per-subject percentages and submit those to `/diagnostic/submit`.
-- Important: the backend currently accepts **scores**, not diagnostic question banks or answer-level records. The frontend must own the diagnostic questions/scoring for this first integration, or the backend needs a separate assessment/question-bank service before release.
+- The backend now includes a small 20-item starter bank across the listed subjects and scores submitted options server-side. It is a functional prototype bank, not a complete or formally validated UPSC assessment; review, license/source, expand, and version the question bank with subject-matter experts before using it for high-stakes guidance. The current result endpoint does not save answer-level attempts; the frontend should preserve the result locally or a future API/migration should persist attempts.
 
 ### 3. Roadmap dashboard (the core landing page)
 - Put the top three countdown cards (Prelims, Mains, Interview) near the top, with target-date edit controls and clear “personal target” labels. For dates not set, show “Set a target date”; do not imply an official date.
@@ -91,7 +93,7 @@ The exact countdown number naturally depends on the current date; render the ret
 | Area | Score / 10 | Why |
 |---|---:|---|
 | API foundation / maintainability | 6 | FastAPI setup and schemas exist; learning routes are modular, but legacy app code has overlapping AI/service implementations and no automated CI suite. |
-| Diagnostic experience | 3 | API can accept scores, but there is no question bank, assessment flow, answer-level scoring, or frontend in this repository. |
+| Diagnostic experience | 5 | A small starter question set and server-side scoring exist, but it is not a complete/vetted assessment bank and attempts are not persisted. |
 | Roadmap personalization | 4 | Deterministic weakness-weighted plan is a useful prototype, but not yet an AI-generated or evidence-rich timetable and it does not retain weekly performance. |
 | Countdown | 5 | Correct date arithmetic for provided target dates; official date ingestion/verification and stored profile targets are not implemented. |
 | Persistence / personalization | 2 | No durable learning plan or progress endpoints; auth fallback allows guests. |

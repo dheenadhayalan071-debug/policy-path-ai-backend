@@ -37,6 +37,26 @@ class LearningApiTests(unittest.TestCase):
                            payload["roadmap"]["week_one"][1]["weekly_hours"])
         self.assertGreater(payload["countdowns"]["prelims"]["days_remaining"], 0)
 
+    def test_diagnostic_hides_answers_until_scored(self):
+        questions = self.client.get("/diagnostic/questions", params={"subjects": "Polity"})
+        self.assertEqual(questions.status_code, 200)
+        body = questions.json()
+        self.assertEqual(body["count"], 2)
+        self.assertNotIn("answer", body["questions"][0])
+        q = body["questions"][0]
+        result = self.client.post("/diagnostic/answers", json={"answers": {q["id"]: "Article 14"}})
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertEqual(result.json()["scores"]["Polity"]["score_percent"], 50.0)
+        self.assertIn("correct_answer", result.json()["review"][0])
+
+    def test_diagnostic_rejects_invalid_question_and_choice(self):
+        self.assertEqual(self.client.post("/diagnostic/answers", json={
+            "answers": {"made-up": "x"}
+        }).status_code, 422)
+        self.assertEqual(self.client.post("/diagnostic/answers", json={
+            "answers": {"polity-01": "not an option"}
+        }).status_code, 422)
+
     def test_invalid_scores_and_missing_selected_subject_scores_are_rejected(self):
         invalid = self.client.post("/roadmap", json={
             "scores": {"Polity": 101}, "selected_subjects": ["Polity"]

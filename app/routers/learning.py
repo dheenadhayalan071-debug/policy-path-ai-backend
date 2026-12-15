@@ -3,11 +3,12 @@ from datetime import date
 from typing import Dict, List, Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from app.auth.supabase_auth import AuthenticatedUser, require_authenticated_user
 from app.middleware.rate_limit import limiter
 from app.services import learning_store
+from app.services.diagnostic_bank import QUESTIONS, public_question
 from pydantic import BaseModel, Field, model_validator
 
 router = APIRouter(tags=["UPSC learning plan"])
@@ -26,6 +27,10 @@ SUBJECTS = {
     "GS answer writing": ["Directive words", "Introductions and conclusions", "Evidence", "Timed answers"],
 }
 STAGES = ("prelims", "mains", "interview")
+
+
+class DiagnosticAnswers(BaseModel):
+    answers: Dict[str, str] = Field(..., min_length=1, max_length=20)
 
 
 class DiagnosticSubmission(BaseModel):
@@ -56,6 +61,59 @@ def exam_catalog(request: Request):
     """Return the initial UPSC CSE subject map and exam stages."""
     return {"exam": "UPSC CSE", "stages": list(STAGES), "subjects": SUBJECTS,
             "flow": ["diagnostic", "personalized_roadmap", "weekly_review", "adaptive_revision"]}
+
+
+@router.get("/diagnostic/questions")
+@limiter.limit("20/minute")
+def diagnostic_questions(request: Request, subjects: Optional[List[str]] = Query(default=None)):
+    """Serve public diagnostic questions without exposing the answer key."""
+    known = set(SUBJECTS)
+    requested = set(subjects or known)
+    unknown = requested - known
+    if unknown:
+        raise HTTPException(status_code=422, detail=f"Unknown subjects: {', '.join(sorted(unknown))}")
+    questions = [public_question(item) for item in QUESTIONS if item["subject"] in requested]
+    return {"questions": questions, "count": len(questions),
+            "note": "Starter diagnostic bank; not a complete or official UPSC assessment."}
+
+
+@router.post("/diagnostic/answers")
+@limiter.limit("20/minute")
+def score_diagnostic(request: Request, payload: DiagnosticAnswers):
+    """Score submitted answers server-side and reveal explanations after submission."""
+    by_id = {item["id"]: item for item in QUESTIONS}
+    unknown_ids = set(payload.answers) - set(by_id)
+    if unknown_ids:
+        raise HTTPException(status_code=422, detail="One or more question IDs are invalid.")
+    if any(payload.answers[qid] not in by_id[qid]["options"] for qid in payload.answers):
+        raise HTTPException(status_code=422, detail="Answers must exactly match an option for that question.")
+
+    subject_totals: Dict[str, Dict[str, int]] = {}
+    review = []
+    for qid, question in by_id.items():
+        if qid not in payload.answers:
+            continue
+        subject = question["subject"]
+        tally = subject_totals.setdefault(subject, {"correct": 0, "attempted": 0})
+        tally["attempted"] += 1
+        selected = payload.answers[qid]
+        correct = selected == question["answer"]
+        tally["correct"] += int(correct)
+        review.append({"question_id": qid, "subject": subject, "selected": selected,
+                       "correct_answer": question["answer"], "is_correct": correct,
+                       "explanation": question["explanation"]})
+
+    # Denominator uses every question in the bank for selected subjects, so unanswered items count as not yet demonstrated.
+    results = {}
+    for subject, tally in subject_totals.items():
+        total = sum(item["subject"] == subject for item in QUESTIONS)
+        results[subject] = {**tally, "total": total,
+                            "unanswered": total - tally["attempted"],
+                            "score_percent": round(tally["correct"] / total * 100, 1)}
+    return {"scores": results, "review": review,
+            "overall_percent": round(sum(v["correct"] for v in results.values()) /
+                                      sum(v["total"] for v in results.values()) * 100, 1),
+            "scoring": "No negative marking in this practice diagnostic; unanswered questions count as not demonstrated."}
 
 
 @router.post("/diagnostic/submit")
