@@ -9,9 +9,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from groq import AsyncGroq  # <--- Changed to Async client for non-blocking I/O
-from slowapi import Limiter
 from slowapi.errors import RateLimitExceeded
-from slowapi.util import get_remote_address
+from app.middleware.rate_limit import limiter
 
 # ---------------------------------------------------------------------------
 # Sentry Crash Reporting Setup
@@ -40,15 +39,17 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
-# Rate limiter
+# Rate limiter (shared with routers so app.state and route decorators use one instance)
 # ---------------------------------------------------------------------------
-limiter = Limiter(key_func=get_remote_address)
-
 # ---------------------------------------------------------------------------
 # App + CORS
 # ---------------------------------------------------------------------------
-app = FastAPI(title="PolicyPath AI API", version="2.0.0")
+app = FastAPI(title="PolicyPath AI API", version="2.1.0")
 app.state.limiter = limiter
+
+# Structured diagnostic, exam countdown, and adaptive roadmap endpoints.
+from app.routers.learning import router as learning_router
+app.include_router(learning_router)
 
 app.add_middleware(
     CORSMiddleware,
