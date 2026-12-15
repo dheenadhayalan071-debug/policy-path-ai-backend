@@ -47,8 +47,12 @@ limiter = Limiter(key_func=get_remote_address)
 # ---------------------------------------------------------------------------
 # App + CORS
 # ---------------------------------------------------------------------------
-app = FastAPI(title="PolicyPath AI API", version="2.0.0")
+app = FastAPI(title="PolicyPath AI API", version="2.1.0")
 app.state.limiter = limiter
+
+# Structured diagnostic, exam countdown, and adaptive roadmap endpoints.
+from app.routers.learning import router as learning_router
+app.include_router(learning_router)
 
 app.add_middleware(
     CORSMiddleware,
