@@ -1,8 +1,9 @@
 import unittest
-from datetime import date
+from datetime import date, timedelta
 
 from fastapi.testclient import TestClient
 
+from app.middleware.rate_limit import limiter
 from main import app
 
 
@@ -10,6 +11,9 @@ class LearningApiTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.client = TestClient(app)
+
+    def test_all_routers_share_the_application_rate_limiter(self):
+        self.assertIs(app.state.limiter, limiter)
 
     def test_catalog_provides_stages_and_subjects(self):
         response = self.client.get("/exam/catalog")
@@ -19,7 +23,7 @@ class LearningApiTests(unittest.TestCase):
         self.assertIn("Polity", payload["subjects"])
 
     def test_roadmap_prioritizes_lower_scores_and_counts_user_date(self):
-        target = date.today().replace(year=date.today().year + 1).isoformat()
+        target = (date.today() + timedelta(days=365)).isoformat()
         response = self.client.post("/diagnostic/submit", json={
             "scores": {"Polity": 40, "History": 80},
             "selected_subjects": ["Polity", "History"],
@@ -49,6 +53,12 @@ class LearningApiTests(unittest.TestCase):
         self.assertEqual(response.json()["countdowns"], {
             "prelims": None, "mains": None, "interview": None
         })
+
+    def test_saved_plan_routes_require_authentication(self):
+        self.assertEqual(self.client.get("/learning/plans").status_code, 401)
+        self.assertEqual(self.client.post("/learning/plans", json={
+            "scores": {"Polity": 55}, "selected_subjects": ["Polity"]
+        }).status_code, 401)
 
 
 if __name__ == "__main__":

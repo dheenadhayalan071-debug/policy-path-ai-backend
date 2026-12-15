@@ -1,8 +1,13 @@
 """Deterministic UPSC planning endpoints: no AI call is needed for scoring or dates."""
 from datetime import date
 from typing import Dict, List, Optional
+from uuid import UUID
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends, Request
+from fastapi.concurrency import run_in_threadpool
+from app.auth.supabase_auth import AuthenticatedUser, require_authenticated_user
+from app.middleware.rate_limit import limiter
+from app.services import learning_store
 from pydantic import BaseModel, Field, model_validator
 
 router = APIRouter(tags=["UPSC learning plan"])
@@ -46,18 +51,22 @@ class DiagnosticSubmission(BaseModel):
 
 
 @router.get("/exam/catalog")
-def exam_catalog():
+@limiter.limit("60/minute")
+def exam_catalog(request: Request):
     """Return the initial UPSC CSE subject map and exam stages."""
     return {"exam": "UPSC CSE", "stages": list(STAGES), "subjects": SUBJECTS,
             "flow": ["diagnostic", "personalized_roadmap", "weekly_review", "adaptive_revision"]}
 
 
 @router.post("/diagnostic/submit")
-def submit_diagnostic(payload: DiagnosticSubmission):
+@limiter.limit("20/minute")
+def submit_diagnostic(request: Request, payload: DiagnosticSubmission):
     """Turn a baseline diagnostic into an actionable, weakness-first plan."""
-    measured = {s: payload.scores[s] for s in payload.selected_subjects if s in payload.scores}
-    if not measured:
-        return {"error": "Provide a score for at least one selected subject."}
+    return _create_plan(payload)
+
+
+def _create_plan(payload: DiagnosticSubmission) -> dict:
+    measured = {s: payload.scores[s] for s in payload.selected_subjects}
     ranked = sorted(measured, key=lambda s: measured[s])
     return {"diagnostic": {"scores": measured, "overall_percent": round(sum(measured.values()) / len(measured), 1),
                             "priority_subjects": ranked},
@@ -67,13 +76,47 @@ def submit_diagnostic(payload: DiagnosticSubmission):
 
 
 @router.post("/roadmap")
-def create_roadmap(payload: DiagnosticSubmission):
+@limiter.limit("20/minute")
+def create_roadmap(request: Request, payload: DiagnosticSubmission):
     """Recalculate the roadmap from the learner's latest performance."""
-    return submit_diagnostic(payload)
+    return _create_plan(payload)
+
+
+@router.post("/learning/plans")
+@limiter.limit("20/minute")
+async def save_learning_plan(
+    request: Request,
+    payload: DiagnosticSubmission,
+    user: AuthenticatedUser = Depends(require_authenticated_user),
+):
+    """Persist a plan snapshot for an authenticated Supabase user."""
+    plan = _create_plan(payload)
+    row = await run_in_threadpool(learning_store.save_plan, user.user_id, plan)
+    return {"id": row["id"], "created_at": row["created_at"], "plan": plan}
+
+
+@router.get("/learning/plans")
+@limiter.limit("60/minute")
+async def list_learning_plans(
+    request: Request,
+    user: AuthenticatedUser = Depends(require_authenticated_user),
+):
+    return {"plans": await run_in_threadpool(learning_store.list_plans, user.user_id)}
+
+
+@router.get("/learning/plans/{plan_id}")
+@limiter.limit("60/minute")
+async def get_learning_plan(
+    request: Request,
+    plan_id: UUID,
+    user: AuthenticatedUser = Depends(require_authenticated_user),
+):
+    return await run_in_threadpool(learning_store.get_plan, user.user_id, str(plan_id))
 
 
 @router.get("/countdown")
-def countdown(prelims: Optional[date] = None, mains: Optional[date] = None, interview: Optional[date] = None):
+@limiter.limit("60/minute")
+def countdown(request: Request, prelims: Optional[date] = None, mains: Optional[date] = None, interview: Optional[date] = None):
     """Countdown to dates supplied by the client; never assumes unannounced exam dates."""
     return {"countdowns": _countdowns(dict(zip(STAGES, (prelims, mains, interview)))),
             "note": "Dates are user-provided targets; verify official UPSC notifications before relying on exam dates."}

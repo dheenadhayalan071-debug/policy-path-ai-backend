@@ -8,6 +8,11 @@ The current repository is an API only; it does not contain the learner-facing we
 - `POST /diagnostic/submit` — validates baseline scores and returns a first roadmap.
 - `POST /roadmap` — same contract as diagnostic submission; call with refreshed scores after a check-in to recalculate.
 - `GET /countdown?prelims=YYYY-MM-DD&mains=YYYY-MM-DD&interview=YYYY-MM-DD` — calculates target countdowns. All query parameters are optional.
+- `POST /learning/plans` — authenticated endpoint that calculates and stores an immutable roadmap snapshot.
+- `GET /learning/plans` — authenticated user's latest 20 snapshots.
+- `GET /learning/plans/{uuid}` — fetch one snapshot, scoped to the authenticated user.
+
+Persisted plan endpoints require a valid Supabase bearer token, the `SUPABASE_SERVICE_ROLE_KEY` configured **only on the server**, and the SQL migration `supabase/migrations/202612150001_learning_plan_snapshots.sql` applied. Without storage configured, writes fail with 503. Keep browser reads/writes through the API; never expose the service-role key.
 
 All responses are JSON. For `/diagnostic/submit` and `/roadmap`, send:
 
@@ -72,8 +77,8 @@ The exact countdown number naturally depends on the current date; render the ret
 ### 4. Learning and adaptive loop
 - A session should combine a small concept unit, active-recall questions, answer explanations, and an error log. Track completion separately from mastery.
 - Weekly check-in collects new subject scores; call `/roadmap` with the updated scores, selected subjects, availability, and dates. Replace the plan only after confirmation and retain a visible “plan updated” summary.
-- Frontend should store progress per signed-in user in Supabase with ownership/RLS; guests can keep a limited local draft. Never store service-role credentials in browser code.
-- Preserve roadmap snapshots/history and let users undo an adjustment. Current API is stateless: it does not persist profiles, plans, answers, schedules, or history. This persistence must be built in the frontend/Supabase layer (with RLS) or added as backend endpoints before promising cross-device continuity.
+- For signed-in users, save a plan via `POST /learning/plans`; list and retrieve snapshots via `GET /learning/plans` and `GET /learning/plans/{uuid}`. These snapshots are immutable so the UI can show plan history and support reverting by reselecting an earlier snapshot.
+- The plan snapshot API does not yet persist profile preferences, answers, daily session completion, or mastery. Store those separately with Supabase RLS or add dedicated endpoints before promising complete cross-device progress. Guests can keep a limited local draft. Never store service-role credentials in browser code.
 
 ### 5. States, quality and accessibility
 - Handle loading, no target date, empty diagnostic, API validation (422), rate limits (429), offline/retry, and AI unavailable states without losing answers.
