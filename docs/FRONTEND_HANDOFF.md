@@ -1,0 +1,104 @@
+# PolicyPath frontend handoff: UPSC diagnostic → adaptive study plan
+
+## Backend currently available
+
+The current repository is an API only; it does not contain the learner-facing website. The following endpoints are live in this branch:
+
+- `GET /exam/catalog` — exam stages, subjects and starter flow.
+- `POST /diagnostic/submit` — validates baseline scores and returns a first roadmap.
+- `POST /roadmap` — same contract as diagnostic submission; call with refreshed scores after a check-in to recalculate.
+- `GET /countdown?prelims=YYYY-MM-DD&mains=YYYY-MM-DD&interview=YYYY-MM-DD` — calculates target countdowns. All query parameters are optional.
+
+All responses are JSON. For `/diagnostic/submit` and `/roadmap`, send:
+
+```json
+{
+  "scores": {"Polity": 42, "History": 68, "CSAT": 55},
+  "selected_subjects": ["Polity", "History", "CSAT"],
+  "daily_study_minutes": 240,
+  "target_dates": {
+    "prelims": "2027-05-01",
+    "mains": null,
+    "interview": null
+  }
+}
+```
+
+`selected_subjects` must be a non-empty list of catalog subject names; each selected subject needs a score from 0 through 100. Study minutes must be 30–900. Dates can be omitted/null. Invalid bodies return HTTP 422. `GET /exam/catalog` is the source of truth for subject names. For date targets, present them as learner-set targets unless separately verified against an official UPSC notification.
+
+Example response shape:
+
+```json
+{
+  "diagnostic": {
+    "scores": {"Polity": 42, "History": 68, "CSAT": 55},
+    "overall_percent": 55.0,
+    "priority_subjects": ["Polity", "CSAT", "History"]
+  },
+  "roadmap": {
+    "basis": "diagnostic performance",
+    "daily_study_minutes": 240,
+    "week_one": [
+      {"subject": "Polity", "score": 42, "focus": ["Constitution", "Parliament", "Federalism", "Governance"], "weekly_hours": 9.0, "next_step": "Start with a short concept lesson, then 10 retrieval questions and one error-log review."}
+    ],
+    "weekly_loop": ["Learn one syllabus unit", "Practice retrieval", "Review mistakes", "Take a timed mini-test", "Rebalance next week's blocks"]
+  },
+  "countdowns": {"prelims": {"target_date": "2027-05-01", "days_remaining": 137, "status": "upcoming"}, "mains": null, "interview": null},
+  "adaptation_rule": "..."
+}
+```
+
+The exact countdown number naturally depends on the current date; render the returned number rather than calculating a second, potentially inconsistent value in the browser.
+
+## Recommended learner experience
+
+### 1. Onboarding and plan setup
+- Ask exam track (initially UPSC CSE), target attempt/year, language, daily/weekly availability, current preparation stage, and optional learner target dates for Prelims, Mains, and Interview.
+- Explain the diagnostic is a baseline, not a pass/fail label; permit a guest trial and offer sign-in to sync progress.
+- Fetch `/exam/catalog` and show the server-provided stage/subject list rather than hard-coding divergent labels.
+
+### 2. Diagnostic-first entry
+- Start with a short, balanced diagnostic; let users select subjects they are taking and optionally include CSAT. Show question progress, save-and-resume locally, and accessible keyboard controls.
+- Avoid revealing answers until the learner submits. After submission, map correct/incorrect/skip to per-subject percentages and submit those to `/diagnostic/submit`.
+- Important: the backend currently accepts **scores**, not diagnostic question banks or answer-level records. The frontend must own the diagnostic questions/scoring for this first integration, or the backend needs a separate assessment/question-bank service before release.
+
+### 3. Roadmap dashboard (the core landing page)
+- Put the top three countdown cards (Prelims, Mains, Interview) near the top, with target-date edit controls and clear “personal target” labels. For dates not set, show “Set a target date”; do not imply an official date.
+- Show overall baseline and subject-level strengths/weaknesses; use both labels and icons/colors so status is not communicated by color alone.
+- Render roadmap `week_one` as a ranked checklist with subject, focus units, recommended weekly hours, and next step. Explain why a subject is prioritized using its diagnostic score.
+- Show daily available minutes and a weekly loop. Offer a realistic “today” schedule derived from weekly hours and selected availability; do not schedule more than the learner said they can study.
+- Prominent actions: Start today’s session, Continue diagnostic/practice, Edit availability, Retake weekly check-in.
+
+### 4. Learning and adaptive loop
+- A session should combine a small concept unit, active-recall questions, answer explanations, and an error log. Track completion separately from mastery.
+- Weekly check-in collects new subject scores; call `/roadmap` with the updated scores, selected subjects, availability, and dates. Replace the plan only after confirmation and retain a visible “plan updated” summary.
+- Frontend should store progress per signed-in user in Supabase with ownership/RLS; guests can keep a limited local draft. Never store service-role credentials in browser code.
+- Preserve roadmap snapshots/history and let users undo an adjustment. Current API is stateless: it does not persist profiles, plans, answers, schedules, or history. This persistence must be built in the frontend/Supabase layer (with RLS) or added as backend endpoints before promising cross-device continuity.
+
+### 5. States, quality and accessibility
+- Handle loading, no target date, empty diagnostic, API validation (422), rate limits (429), offline/retry, and AI unavailable states without losing answers.
+- Mobile-first layout; responsive timeline/cards; use semantic headings, visible focus, screen-reader labels, adequate contrast, reduced-motion support, and localized date/number formatting.
+- Countdown must update at least daily and avoid negative “days remaining” wording; for a passed target show “date passed” and allow editing.
+- Add analytics only with consent; never send essay/answer content or auth tokens to analytics.
+
+## Current honest product rating (this branch/repository)
+
+| Area | Score / 10 | Why |
+|---|---:|---|
+| API foundation / maintainability | 6 | FastAPI setup and schemas exist; learning routes are modular, but legacy app code has overlapping AI/service implementations and no automated CI suite. |
+| Diagnostic experience | 3 | API can accept scores, but there is no question bank, assessment flow, answer-level scoring, or frontend in this repository. |
+| Roadmap personalization | 4 | Deterministic weakness-weighted plan is a useful prototype, but not yet an AI-generated or evidence-rich timetable and it does not retain weekly performance. |
+| Countdown | 5 | Correct date arithmetic for provided target dates; official date ingestion/verification and stored profile targets are not implemented. |
+| Persistence / personalization | 2 | No durable learning plan or progress endpoints; auth fallback allows guests. |
+| Testing / release confidence | 5 | Smoke tests were run during implementation; this repo currently has no committed comprehensive automated tests or CI gate. |
+| Security / operations | 5 | CORS, rate limiting on `/ask`, and optional Sentry exist; learning APIs are not rate-limited and health exposes configuration booleans. |
+| Overall platform from this backend alone | **4/10** | This is a backend foundation, not a complete learner product. A “10/10” claim requires a frontend, persisted progress, verified content, tests, and production validation. |
+
+## What gets it closer to 10/10
+
+1. Build the dashboard and assessment flow described above in the frontend repository.
+2. Agree on diagnostic question count, question sourcing/licensing, scoring rules (including negative marking), subject coverage, and language before building a bank.
+3. Add backend contracts for question delivery, answer submission, weekly check-ins, plan persistence/versioning, and user-owned progress, protected by Supabase RLS/auth.
+4. Add official exam-date source/review process; distinguish notified dates from personal targets and display last-verified date/source.
+5. Add automated unit/API tests, CI, rate limiting for new endpoints, API versioning, error contract, and production monitoring.
+6. Validate the product with UPSC mentors and learners; measure diagnostic completion, week-one adherence, learning gain, and retention rather than relying on a numeric rating alone.
